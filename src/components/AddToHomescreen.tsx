@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isTelegram, loadTelegram, type TelegramWebApp } from "@/lib/telegram";
 
 /** Имя куки сохранено с Vue-плагина, чтобы не показать баннер повторно. */
 export const SHOWN_COOKIE = "addToHomescreenCalled";
@@ -33,19 +34,42 @@ function isIOS(): boolean {
 /**
  * Разовое предложение установить приложение на домашний экран. Там, где
  * браузер даёт beforeinstallprompt (Chromium), кнопка вызывает системный
- * диалог; в остальных — показывает, как установить вручную.
+ * диалог; в остальных — показывает, как установить вручную. Внутри Telegram
+ * вместо этого создаётся ярлык мини-приложения.
  */
 export default function AddToHomescreen() {
+  const [inTelegram] = useState(isTelegram);
+  const [webApp, setWebApp] = useState<TelegramWebApp | null>(null);
   const [visible, setVisible] = useState(() => !isStandalone() && !wasShown());
   const [showHelp, setShowHelp] = useState(false);
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!inTelegram) return;
+    let cancelled = false;
+    void loadTelegram().then((app) => {
+      // addToHomeScreen появился в Bot API 8.0
+      if (!app?.isVersionAtLeast("8.0")) return;
+      app.checkHomeScreenStatus((status) => {
+        if (!cancelled && (status === "missed" || status === "unknown")) {
+          setWebApp(app);
+        }
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [inTelegram]);
+
+  // В Telegram баннер нужен, только если ярлык можно добавить
+  const shown = visible && (!inTelegram || webApp !== null);
+
+  useEffect(() => {
+    if (!shown) return;
     // Баннер показывается один раз, даже если его не закрыли
     document.cookie = `${SHOWN_COOKIE}=true; Max-Age=${SHOWN_COOKIE_MAX_AGE_S}; Path=/`;
-  }, [visible]);
+  }, [shown]);
 
   useEffect(() => {
     function onBeforeInstallPrompt(event: Event): void {
@@ -57,10 +81,13 @@ export default function AddToHomescreen() {
       window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
   }, []);
 
-  if (!visible) return null;
+  if (!shown) return null;
 
   function install(): void {
-    if (installPrompt) {
+    if (webApp) {
+      webApp.addToHomeScreen();
+      setVisible(false);
+    } else if (installPrompt) {
       void installPrompt.prompt();
       setVisible(false);
     } else {
