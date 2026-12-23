@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import AddToHomescreen, { SHOWN_COOKIE } from "./AddToHomescreen";
 
@@ -57,5 +57,42 @@ describe("AddToHomescreen", () => {
     expect(screen.getByRole("dialog").textContent).toContain(
       "Добавить на главный экран",
     );
+  });
+});
+
+describe("AddToHomescreen внутри Telegram", () => {
+  function mockTelegram(status: string) {
+    const webApp = {
+      ready: vi.fn(),
+      isVersionAtLeast: () => true,
+      addToHomeScreen: vi.fn(),
+      checkHomeScreenStatus: (callback: (value: string) => void) =>
+        callback(status),
+    };
+    window.Telegram = { WebApp: webApp };
+    return webApp;
+  }
+
+  afterEach(() => {
+    delete window.Telegram;
+  });
+
+  it("добавляет ярлык мини-приложения", async () => {
+    const webApp = mockTelegram("missed");
+    render(<AddToHomescreen />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Установить" }));
+
+    expect(webApp.addToHomeScreen).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("молчит, если ярлык уже есть, и не тратит разовый показ", async () => {
+    mockTelegram("added");
+    render(<AddToHomescreen />);
+    await act(async () => {});
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.cookie).not.toContain(SHOWN_COOKIE);
   });
 });
